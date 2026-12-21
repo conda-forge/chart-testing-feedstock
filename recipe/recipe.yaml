@@ -1,0 +1,79 @@
+schema_version: 1
+
+context:
+  version: "3.15.0"
+
+package:
+  name: chart-testing
+  version: ${{ version | replace("-", "_") }}
+
+source:
+  url: https://github.com/helm/chart-testing/archive/v${{ version }}.tar.gz
+  sha256: e601f63bc2b149b3318b51866a147fe124761f564b29f4096849601d702086cb
+
+build:
+  number: 1
+  dynamic_linking:
+    overlinking_behavior: error
+  script:
+    - if: win
+      then:
+        - if not exist "%LIBRARY_BIN%" (mkdir "%LIBRARY_BIN%" || exit /b 1)
+        - go build -trimpath -ldflags "-w -X github.com/helm/chart-testing/v3/ct/cmd.Version=%PKG_VERSION%" -v -o "%LIBRARY_BIN%\ct.exe" ./ct || exit /b 1
+        - if not exist "%PREFIX%\etc\conda\activate.d" (mkdir "%PREFIX%\etc\conda\activate.d" || exit /b 1)
+        - copy /Y "etc\*.yaml" "%PREFIX%\etc\" || exit /b 1
+        # A comment keeps cmd.exe's CRLF out of the value when Bash sources this file.
+        - >-
+          > "%PREFIX%\etc\conda\activate.d\chart-testing.sh" echo export CT_CONFIG_DIR="$CONDA_PREFIX/etc" #|| exit /b 1
+        - >-
+          > "%PREFIX%\etc\conda\activate.d\chart-testing.bat" echo set "CT_CONFIG_DIR=%%CONDA_PREFIX%%\etc"|| exit /b 1
+      else:
+        - export GOMODCACHE="$SRC_DIR/.gomodcache"
+        - mkdir -p "$PREFIX/bin" "$PREFIX/etc/conda/activate.d"
+        - go build -trimpath -ldflags "-w -X github.com/helm/chart-testing/v3/ct/cmd.Version=$PKG_VERSION" -v -o "$PREFIX/bin/ct" ./ct
+        - cp etc/*.yaml "$PREFIX/etc/"
+        - printf '%s\n' 'export CT_CONFIG_DIR="$CONDA_PREFIX/etc"' > "$PREFIX/etc/conda/activate.d/chart-testing.sh"
+        - printf '%s\r\n' 'set "CT_CONFIG_DIR=%CONDA_PREFIX%\etc"' > "$PREFIX/etc/conda/activate.d/chart-testing.bat"
+    - go-licenses save ./ct --save_path library_licenses
+    - if: win
+      then: if errorlevel 1 exit /b 1
+      else: go clean -modcache
+
+requirements:
+  build:
+    - ${{ compiler('go-nocgo') }} >=1.27
+    - go-licenses
+  run:
+    - yamllint
+    - yamale
+
+tests:
+  - script:
+      - ct version
+      - ct --help
+      - ct lint --help
+      - helm create testchart
+      - ct lint --charts ./testchart --validate-chart-schema=false --validate-maintainers=false
+    requirements:
+      run:
+        - kubernetes-helm
+  - package_contents:
+      bin:
+        - ct
+      files:
+        - etc/chart_schema.yaml
+        - etc/lintconf.yaml
+        - etc/conda/activate.d/chart-testing.sh
+        - etc/conda/activate.d/chart-testing.bat
+
+about:
+  homepage: https://github.com/helm/chart-testing
+  license: Apache-2.0
+  license_file:
+    - LICENSE
+    - library_licenses/
+  summary: CLI tool for linting and testing Helm charts
+
+extra:
+  recipe-maintainers:
+    - dbast
